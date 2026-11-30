@@ -211,18 +211,19 @@ layout."
   ;; In case we're switching between layouts, nix out the header line.
   (setq header-line-format nil)
   (let* ((columns (truncate
-		  (1- (/ (frame-pixel-width) image-triage-thumbnail-width))))
-	;; Directories often contain a bunch of images of the same
-	;; size.  So using the size of the first image in the
-	;; directory to guess at a reasonable image height seems, er,
-	;; reasonable.
-	(size (image-size (create-image (image-triage--preview (car files))
-					nil t :scale 1)
-			  t))
-	(line-height (+ (truncate (* (/ (cdr size) (float (car size)))
-				     image-triage-thumbnail-width))
-			10))
-	(column 0))
+		   (1- (/ (frame-pixel-width) image-triage-thumbnail-width))))
+	 ;; Directories often contain a bunch of images of the same
+	 ;; size.  So using the size of the first image in the
+	 ;; directory to guess at a reasonable image height seems, er,
+	 ;; reasonable.
+	 (size (image-size (create-image (image-triage--preview
+					  (car files) nil t)
+					 nil t :scale 1)
+			   t))
+	 (line-height (+ (truncate (* (/ (cdr size) (float (car size)))
+				      image-triage-thumbnail-width))
+			 10))
+	 (column 0))
     ;; Save this for later use, too.
     (setq-local image-triage--line-height line-height)
     (dolist (file files)
@@ -733,14 +734,14 @@ things up.)"
   (expand-file-name
    "jpgpreview" (file-name-directory (find-library-name "image-triage.el"))))
 
-(defun image-triage--preview (file &optional inhibit-fast)
+(defun image-triage--preview (file &optional inhibit-fast inhibit-rotation)
   (with-temp-buffer
     (set-buffer-multibyte nil)
     (cond
      ((and (not inhibit-fast)
 	   (file-exists-p (image-triage--jpgpreview)))
-      (call-process (image-triage--jpgpreview) nil t nil
-		    "-r" "preview" file)
+      (apply #'call-process (image-triage--jpgpreview) nil t nil
+	     `(,@(unless inhibit-rotation '("-r")) "preview" ,file))
       (if (zerop (buffer-size))
 	  (image-triage--preview file t)
 	(buffer-string)))
@@ -1061,4 +1062,4 @@ Otherwise, create a new buffer."
 
 ;;; image-triage.el ends here
 
-;; Check whether it does rotation right in thumbnails/display
+;; Do rotation on non-fast path
