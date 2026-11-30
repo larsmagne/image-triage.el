@@ -477,12 +477,12 @@ If none are marked, delete the file under point."
 
 (defun image-triage-list-display-next ()
   "Go to the next image and display it."
-  (interactive)
+  (interactive nil image-triage-list-mode)
   (image-triage--list-display-move 'next))
 
 (defun image-triage-list-display-previous ()
   "Go to the previous image and display it."
-  (interactive)
+  (interactive nil image-triage-list-mode)
   (image-triage--list-display-move 'previous))
 
 (defun image-triage--list-display-move (direction)
