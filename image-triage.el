@@ -23,6 +23,7 @@
 (require 'cl-lib)
 (require 'find-func)
 (require 'dired)
+(require 'image)
 
 (defvar image-triage-file-name-regexps image-type-file-name-regexps
   "Alist of regexps for matching image file names.")
@@ -678,10 +679,11 @@ things up.)"
     (insert (propertize
 	     " " 'display
 	     (create-image
-	      (if idata idata file) nil idata
+	      (if idata idata file) nil (not (not idata))
 	      :width (truncate (* (window-pixel-width) 0.95))
 	      :max-height (truncate (* (window-pixel-height) 0.95))
-	      :scale 1)))
+	      :scale 1)
+	     'keymap image-map))
     (goto-char (point-min))
     (image-triage--preload file image-triage--parent-buffer)))
 
@@ -907,7 +909,10 @@ Otherwise, create a new buffer."
 	    (insert
 	     (propertize
 	      " "
+	      'keymap image-map
 	      'image-triage--file file
+	      'rear-nonsticky t
+	      'inhibit-isearch t
 	      'thumbnail t
 	      'help-echo help-echo
 	      'face
@@ -918,17 +923,17 @@ Otherwise, create a new buffer."
 				     "blue"
 				   (face-background 'default)))))
 	      'display
-	      `(,(if (eq image-triage--layout 'list)
-		     (create-image data nil t
-				   :height image-triage-thumbnail-height
-				   :scale 1
-				   :ascent 100)
-		   (create-image data nil t
-				 :width image-triage-thumbnail-width
-				 :max-height image-triage--line-height
-				 :scale 1
-				 :ascent 100
-				 :margin '(10 . 0))))))
+	      `,(if (eq image-triage--layout 'list)
+		    (create-image data nil t
+				  :height image-triage-thumbnail-height
+				  :scale 1
+				  :ascent 100)
+		  (create-image data nil t
+				:width image-triage-thumbnail-width
+				:max-height image-triage--line-height
+				:scale 1
+				:ascent 100
+				:margin '(10 . 0)))))
 	  (error nil)))))))
 
 (defun image-triage--fetch-thumbnail (file buffer next &optional inhibit-fast
@@ -1054,3 +1059,5 @@ Otherwise, create a new buffer."
 (provide 'image-triage)
 
 ;;; image-triage.el ends here
+
+;; Check whether it does rotation right in thumbnails/display
