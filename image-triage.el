@@ -238,7 +238,7 @@ layout."
 			  `(space
 			    :align-to
 			    (,(* (1+ column)
-				 (+ image-triage-thumbnail-width 20))))))
+				 (+ image-triage-thumbnail-width 22))))))
       (if (= column columns)
 	  (progn
 	    (insert (propertize "\n" 'line-height line-height))
@@ -756,7 +756,7 @@ things up.)"
      (t
       (call-process "exiftool" nil t nil
 		    "-json" "-a" "-G1" "-s"
-		    "-preview:all" file)
+		    "-preview:all" "-Orientation" file)
       (goto-char (point-min))
       (let* ((json (elt (json-parse-buffer :object-type 'plist) 0))
 	     (case-fold-search t)
@@ -896,7 +896,7 @@ Otherwise, create a new buffer."
 		  (image-triage--previous-file))
 		(cl-incf checked-lines))))))))))
 
-(defun image-triage--insert-thumbnail (data &optional dummy)
+(defun image-triage--insert-thumbnail (data &optional dummy orientation)
   (let ((inhibit-read-only t))
     (cond
      ;; We have no data, but mark the line.
@@ -944,6 +944,7 @@ Otherwise, create a new buffer."
 				:max-height image-triage--line-height
 				:scale 1
 				:ascent 100
+				:rotation orientation
 				:margin '(10 . 0)))))
 	  (error nil)))))))
 
@@ -970,7 +971,7 @@ Otherwise, create a new buffer."
        :name "exiftool"
        :buffer (generate-new-buffer " *exiftool*")
        :command (list "exiftool" "-json" "-a" "-G1" "-s"
-		      "-preview:all" file)
+		      "-preview:all" "-IFD0:Orientation" file)
        :sentinel
        (lambda (proc _)
 	 (with-current-buffer (process-buffer proc)
@@ -986,7 +987,7 @@ Otherwise, create a new buffer."
 		   ;; "preview".
 		   (setq data
 			 (cl-loop
-			  for (slot _value) on json by #'cddr
+			  for (slot value) on json by #'cddr
 			  append (cond
 				  ((string-match-p
 				    "thumbnail" (symbol-name slot))
@@ -995,20 +996,29 @@ Otherwise, create a new buffer."
 				  ((string-match-p
 				    "preview" (symbol-name slot))
 				   (list 'preview
-					 (substring (symbol-name slot) 1)))))))
+					 (substring (symbol-name slot) 1)))
+				  ((string-match-p
+				    "orientation" (symbol-name slot))
+				   (list 'orientation value))))))
 	       (kill-buffer (current-buffer)))
 	     (when (buffer-live-p buffer)
 	       ;; We have the name of the thumbnail exif element, so
 	       ;; extract it.
 	       (image-triage--fetch-thumbnail-from-exif
 		file buffer next
-		(plist-get (if preview 'preview 'thumbnail) data)
-		nil preview))))))))))
+		(plist-get data (if preview 'preview 'thumbnail))
+		nil preview
+		(plist-get data 'orientation)))))))))))
+
+(defun image-triage--parse-orientation (orientation)
+  (and (stringp orientation)
+       (string-match " \\([0-9]+\\) " orientation)
+       (string-to-number (match-string 1 orientation))))
 
 (defun image-triage--fetch-thumbnail-from-exif (file buffer next
 						     thumbnail-name
 						     &optional fast
-						     preview)
+						     preview orientation)
   (with-current-buffer (generate-new-buffer " *exif thumbnail*")
     (set-buffer-multibyte nil)
     (with-current-buffer buffer
@@ -1059,7 +1069,8 @@ Otherwise, create a new buffer."
 			   (plist-put elem 'thumbnail thumbnail)))
 		   (when (image-triage--goto-file file)
 		     (image-triage--insert-thumbnail
-		      thumbnail (not (zerop (process-exit-status proc)))))
+		      thumbnail (not (zerop (process-exit-status proc)))
+		      (image-triage--parse-orientation orientation)))
 		   (funcall next)))))))))))
 
 ;; "(Binary data 10499 bytes, use -b option to extract)"
@@ -1070,5 +1081,3 @@ Otherwise, create a new buffer."
 (provide 'image-triage)
 
 ;;; image-triage.el ends here
-
-;; Do rotation on non-fast path
