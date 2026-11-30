@@ -739,7 +739,8 @@ things up.)"
     (cond
      ((and (not inhibit-fast)
 	   (file-exists-p (image-triage--jpgpreview)))
-      (call-process (image-triage--jpgpreview) nil t nil "preview" file)
+      (call-process (image-triage--jpgpreview) nil t nil
+		    "-r" "preview" file)
       (if (zerop (buffer-size))
 	  (image-triage--preview file t)
 	(buffer-string)))
@@ -1007,7 +1008,7 @@ Otherwise, create a new buffer."
      :buffer (current-buffer)
      :command (cond
 	       (fast
-		(list fast thumbnail-name file))
+		(list fast "-r" thumbnail-name file))
 	       (thumbnail-name
 		(list "exiftool" "-b" (concat "-" thumbnail-name) file))
 	       (t
