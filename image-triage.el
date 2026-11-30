@@ -210,8 +210,10 @@ layout."
 (defun image-triage--insert-grid (files)
   ;; In case we're switching between layouts, nix out the header line.
   (setq header-line-format nil)
+  (cursor-intangible-mode 1)
   (let* ((columns (truncate
-		   (1- (/ (frame-pixel-width) image-triage-thumbnail-width))))
+		   (1- (/ (window-body-width nil t)
+			  image-triage-thumbnail-width))))
 	 ;; Directories often contain a bunch of images of the same
 	 ;; size.  So using the size of the first image in the
 	 ;; directory to guess at a reasonable image height seems, er,
@@ -230,7 +232,13 @@ layout."
       (insert (propertize
 	       "*" 'image-triage--file file
 	       'help-echo (image-triage--file-details file)
-	       'display `(min-width ((,(+ image-triage-thumbnail-width 20))))))
+	       'cursor-intangible t)
+	      (propertize " "
+			  'display
+			  `(space
+			    :align-to
+			    (,(* (1+ column)
+				 (+ image-triage-thumbnail-width 20))))))
       (if (= column columns)
 	  (progn
 	    (insert (propertize "\n" 'line-height line-height))
@@ -913,10 +921,11 @@ Otherwise, create a new buffer."
 	      " "
 	      'keymap image-map
 	      'image-triage--file file
-	      'rear-nonsticky t
+	      'rear-nonsticky '(display keymap)
 	      'inhibit-isearch t
 	      'thumbnail t
 	      'help-echo help-echo
+	      'cursor-intangible t
 	      'face
 	      (if (eq image-triage--layout 'list)
 		  'default
