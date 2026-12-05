@@ -742,6 +742,23 @@ things up.)"
   (expand-file-name
    "jpgpreview" (file-name-directory (find-library-name "image-triage.el"))))
 
+(defvar image-triage-thumbnail-backend 'auto
+  "How thumbnails for the list are made.
+`exif' asks each file for its embedded thumbnail, one process per
+file, and downscales with `convert' when there is none.  `qlmanage'
+uses the macOS Quick Look thumbnailer, which handles every format the
+system knows (HEIC, RAW, PDF, video) and takes a whole screenful of
+files in one process.  `magick' does the same with one ImageMagick
+`mogrify' per screenful.  `auto' picks `qlmanage' on macOS when it is
+present, else `magick' when `mogrify' is, else `exif'.  The batch
+backends write upright images (Quick Look applies the Exif
+orientation itself, mogrify is told to), so the orientation step at
+display time does not apply to them.")
+
+(defvar image-triage-thumbnail-batch-size 24
+  "How many files one `qlmanage' or `magick' process thumbnails.
+About a screenful: the first batch is on screen fast, the rest follow.")
+
 (defvar image-triage-embedded-preview-regexp
   "\\.\\(?:jpe?g\\|heic\\|heif\\|avif\\|tiff?\\|dng\\|cr[23]\\|nef\\|arw\\|orf\\|rw2\\|raf\\|pef\\|srw\\)\\'"
   "Regexp for file names that may carry an embedded Exif thumbnail or preview.
@@ -881,21 +898,36 @@ Otherwise, create a new buffer."
       (let ((start (window-start window))
 	    (end (window-end window))
 	    (lines 0)
-	    (done nil))
+	    (done nil)
+	    ;; A batch backend collects a screenful of missing files
+	    ;; and asks for them in one process after the scan; the
+	    ;; exif backend fetches the first one and stops.
+	    (batch (not (eq (image-triage--thumbnail-backend) 'exif)))
+	    (wanted nil))
 	(cl-flet ((check ()
 		    (when-let ((file (image-triage--file-name)))
 		      (unless (get-text-property (point) 'thumbnail)
-			(let ((elem (gethash file image-triage--data)))
-			  (if (plist-get elem 'thumbnail)
-			      (progn
-				(image-triage--insert-thumbnail
-				 (plist-get elem 'thumbnail))
-				(forward-char -1))
+			(let* ((elem (gethash file image-triage--data))
+			       (thumbnail (plist-get elem 'thumbnail)))
+			  (cond
+			   ((eq thumbnail :error)
+			    ;; asked once, nothing came: mark, do not ask again
+			    (image-triage--insert-thumbnail nil t))
+			   (thumbnail
+			    (image-triage--insert-thumbnail thumbnail)
+			    (forward-char -1))
+			   ((and batch (< (length wanted) image-triage-thumbnail-batch-size))
+			    (unless (member file wanted)
+			      (push file wanted))
+			    (when (= (length wanted) image-triage-thumbnail-batch-size)
+			      (setq done t)))
+			   (batch (setq done t))
+			   (t
 			    ;; If something else has fired off a new thumbnail
 			    ;; fetcher, then we stop.
 			    (when (= instance image-triage--thumbnail-instance)
 			      (image-triage--fetch-thumbnail file buffer next))
-			    (setq done t)))))))
+			    (setq done t))))))))
 	(save-excursion
 	  (goto-char start)
 	  (beginning-of-line)
@@ -926,7 +958,11 @@ Otherwise, create a new buffer."
 		(if (bobp)
 		    (setq done t)
 		  (image-triage--previous-file))
-		(cl-incf checked-lines))))))))))
+		(cl-incf checked-lines)))))
+	  ;; the batch backends: everything missing on and around the
+	  ;; screen, in one process, on-screen files first
+	  (when (and wanted (= instance image-triage--thumbnail-instance))
+	    (image-triage--fetch-thumbnails-batch (nreverse wanted) buffer next)))))))
 
 (defun image-triage--insert-thumbnail (data &optional dummy orientation)
   (let ((inhibit-read-only t))
@@ -1112,6 +1148,96 @@ Otherwise, create a new buffer."
 		      thumbnail (not (zerop (process-exit-status proc)))
 		      (image-triage--parse-orientation orientation)))
 		   (funcall next)))))))))))
+
+;;; Batch thumbnail backends: one process per screenful.
+
+(defun image-triage--thumbnail-backend ()
+  "The backend in use: `image-triage-thumbnail-backend' with `auto' resolved."
+  (pcase image-triage-thumbnail-backend
+    ('auto (cond
+	    ((and (eq system-type 'darwin) (executable-find "qlmanage")) 'qlmanage)
+	    ((executable-find "mogrify") 'magick)
+	    (t 'exif)))
+    (backend backend)))
+
+(defun image-triage--batch-command (backend files directory)
+  "The argv that writes a thumbnail of each of FILES into DIRECTORY.
+Each thumbnail is a PNG named after its file, as
+`image-triage--batch-output' expects, upright."
+  (let ((height (if (eq image-triage--layout 'list)
+		    image-triage-thumbnail-height
+		  ;; grid: as wide as a cell, the height follows
+		  image-triage-thumbnail-width)))
+    (pcase backend
+      ('qlmanage
+       ;; -s is the longest side; qlmanage names its output FILE.png
+       ;; and applies the Exif orientation itself
+       (append (list "qlmanage" "-t" "-s" (number-to-string height) "-o" directory)
+	       files))
+      ('magick
+       ;; mogrify with -path writes one file per input, keeping the
+       ;; base name; -format png decides the extension.  -thumbnail
+       ;; strips metadata and is faster than -resize; -auto-orient
+       ;; before it bakes the Exif rotation in.
+       (append (list "mogrify" "-path" directory "-format" "png"
+		     "-auto-orient" "-thumbnail" (format "%dx%d" height height))
+	       files)))))
+
+(defun image-triage--batch-output (backend file directory)
+  "Where the thumbnail of FILE landed in DIRECTORY for BACKEND."
+  (expand-file-name
+   (pcase backend
+     ;; qlmanage appends .png to the full name: IMG_1.jpg.png
+     ('qlmanage (concat (file-name-nondirectory file) ".png"))
+     ;; mogrify replaces the extension: IMG_1.png
+     ('magick (concat (file-name-base file) ".png")))
+   directory))
+
+(defun image-triage--fetch-thumbnails-batch (files buffer next)
+  "Make thumbnails of FILES in one process; store them in BUFFER, then call NEXT.
+Files the backend produced nothing for are marked as errors so they
+are not asked for again.  The temporary directory is removed when
+the process exits."
+  (let* ((backend (image-triage--thumbnail-backend))
+	 (directory (make-temp-file "image-triage-" t))
+	 ;; the layout is buffer-local: read it in BUFFER.  Anything
+	 ;; that signals before the process starts must take the
+	 ;; directory with it.
+	 (command (condition-case err
+		      (with-current-buffer buffer
+			(setq image-triage--last-process (current-time))
+			(image-triage--batch-command backend files directory))
+		    (error (delete-directory directory t)
+			   (signal (car err) (cdr err))))))
+    (make-process
+     :name (car command)
+     :buffer (generate-new-buffer " *image-triage batch*" t)
+     :stderr (image-triage--stderr-buffer)
+     :command command
+     :sentinel
+     (lambda (proc _)
+       (unless (process-live-p proc)
+	 (unwind-protect
+	     (when (buffer-live-p buffer)
+	       (with-current-buffer buffer
+		 (save-excursion
+		   (dolist (file files)
+		     (let* ((output (image-triage--batch-output backend file directory))
+			    (data (and (file-exists-p output)
+				       (with-temp-buffer
+					 (set-buffer-multibyte nil)
+					 (insert-file-contents-literally output)
+					 (buffer-string))))
+			    (elem (gethash file image-triage--data)))
+		       (setf (gethash file image-triage--data)
+			     (plist-put elem 'thumbnail (or data :error)))
+		       (when (image-triage--goto-file file)
+			 (if data
+			     (image-triage--insert-thumbnail data)
+			   (image-triage--insert-thumbnail nil t))))))
+		 (funcall next)))
+	   (kill-buffer (process-buffer proc))
+	   (delete-directory directory t)))))))
 
 ;; "(Binary data 10499 bytes, use -b option to extract)"
 (defun image-triage--exif-bytes (string)
