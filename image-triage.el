@@ -742,6 +742,18 @@ things up.)"
   (expand-file-name
    "jpgpreview" (file-name-directory (find-library-name "image-triage.el"))))
 
+(defvar image-triage-embedded-preview-regexp
+  "\\.\\(?:jpe?g\\|heic\\|heif\\|avif\\|tiff?\\|dng\\|cr[23]\\|nef\\|arw\\|orf\\|rw2\\|raf\\|pef\\|srw\\)\\'"
+  "Regexp for file names that may carry an embedded Exif thumbnail or preview.
+Other formats (PNG, GIF, WebP, BMP, SVG) never do, so the exiftool
+probe for them is two process spawns that always come back empty;
+those files go straight to the downscale.")
+
+(defun image-triage--may-have-embedded-preview-p (file)
+  "Non-nil when FILE is of a format that can embed a thumbnail or preview."
+  (let ((case-fold-search t))
+    (string-match-p image-triage-embedded-preview-regexp file)))
+
 (defun image-triage--stderr-buffer ()
   "A buffer for the stderr of the helper processes, kept out of the image data.
 One buffer for all of them, truncated when it grows, so a warning a
@@ -757,6 +769,11 @@ notice) is not prepended to every thumbnail."
   (with-temp-buffer
     (set-buffer-multibyte nil)
     (cond
+     ;; A format with no embedded preview: downscale, nothing to probe.
+     ((not (image-triage--may-have-embedded-preview-p file))
+      (call-process "convert" nil '(t nil) nil
+		    "-resize" "800x" file "jpg:-")
+      (buffer-string))
      ((and (not inhibit-fast)
 	   (file-exists-p (image-triage--jpgpreview)))
       (apply #'call-process (image-triage--jpgpreview) nil '(t nil) nil
@@ -971,6 +988,12 @@ Otherwise, create a new buffer."
      ;; the next.
      ((not (file-exists-p file))
       (funcall next))
+     ;; A format with no embedded preview: straight to the downscale,
+     ;; which `image-triage--fetch-thumbnail-from-exif' does when it
+     ;; is given no element name.  Saves the two exiftool spawns that
+     ;; a PNG or a screenshot always answered with nothing.
+     ((not (image-triage--may-have-embedded-preview-p file))
+      (image-triage--fetch-thumbnail-from-exif file buffer next nil nil preview))
      ;; Fast utility distributed with `image-triage'.
      ((and (not inhibit-fast)
 	   (file-exists-p (image-triage--jpgpreview)))
