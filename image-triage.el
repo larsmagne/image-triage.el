@@ -742,19 +742,34 @@ things up.)"
   (expand-file-name
    "jpgpreview" (file-name-directory (find-library-name "image-triage.el"))))
 
+(defun image-triage--stderr-buffer ()
+  "A buffer for the stderr of the helper processes, kept out of the image data.
+One buffer for all of them, truncated when it grows, so a warning a
+tool prints on every run (ImageMagick 7's `convert' deprecation
+notice) is not prepended to every thumbnail."
+  (let ((buffer (get-buffer-create " *image-triage stderr*" t)))
+    (with-current-buffer buffer
+      (when (> (buffer-size) 65536)
+	(erase-buffer)))
+    buffer))
+
 (defun image-triage--preview (file &optional inhibit-fast inhibit-rotation)
   (with-temp-buffer
     (set-buffer-multibyte nil)
     (cond
      ((and (not inhibit-fast)
 	   (file-exists-p (image-triage--jpgpreview)))
-      (apply #'call-process (image-triage--jpgpreview) nil t nil
+      (apply #'call-process (image-triage--jpgpreview) nil '(t nil) nil
 	     `(,@(unless inhibit-rotation '("-r")) "preview" ,file))
       (if (zerop (buffer-size))
 	  (image-triage--preview file t)
 	(buffer-string)))
      (t
-      (call-process "exiftool" nil t nil
+      ;; stderr goes nowhere: it would land in front of the image
+      ;; data.  ImageMagick 7's `convert' prints a deprecation
+      ;; warning on every run, which made every PNG an "Invalid
+      ;; image specification".
+      (call-process "exiftool" nil '(t nil) nil
 		    "-json" "-a" "-G1" "-s"
 		    "-preview:all" "-Orientation" file)
       (goto-char (point-min))
@@ -766,10 +781,10 @@ things up.)"
 		       return (substring (symbol-name slot) 1))))
 	(erase-buffer)
 	(if preview-name
-	    (call-process "exiftool" nil t nil
+	    (call-process "exiftool" nil '(t nil) nil
 			  "-b" (concat "-" preview-name) file)
 	  ;; No preview -- downscale ourselves.
-	  (call-process "convert" nil t nil
+	  (call-process "convert" nil '(t nil) nil
 			"-resize" "800x" file "jpg:-")))
       (buffer-string)))))
 
@@ -970,6 +985,7 @@ Otherwise, create a new buffer."
       (make-process
        :name "exiftool"
        :buffer (generate-new-buffer " *exiftool*")
+       :stderr (image-triage--stderr-buffer)
        :command (list "exiftool" "-json" "-a" "-G1" "-s"
 		      "-preview:all" "-IFD0:Orientation" file)
        :sentinel
@@ -1026,6 +1042,7 @@ Otherwise, create a new buffer."
     (make-process
      :name "exiftool"
      :buffer (current-buffer)
+     :stderr (image-triage--stderr-buffer)
      :command (cond
 	       (fast
 		(list fast "-r" thumbnail-name file))
