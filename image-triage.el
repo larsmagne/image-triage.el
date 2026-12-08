@@ -756,7 +756,7 @@ backends write upright images (Quick Look applies the Exif
 orientation itself, mogrify is told to), so the orientation step at
 display time does not apply to them.")
 
-(defvar image-triage-thumbnail-batch-size 24
+(defvar image-triage-thumbnail-batch-size 12
   "How many files one `qlmanage' or `magick' process thumbnails.
 About a screenful: the first batch is on screen fast, the rest follow.")
 
