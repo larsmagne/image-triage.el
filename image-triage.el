@@ -903,7 +903,8 @@ Otherwise, create a new buffer."
 	    ;; A batch backend collects a screenful of missing files
 	    ;; and asks for them in one process after the scan; the
 	    ;; exif backend fetches the first one and stops.
-	    (batch (not (eq (image-triage--thumbnail-backend) 'exif)))
+	    (batch (and (not (file-exists-p (image-triage--jpgpreview)))
+			(not (eq (image-triage--thumbnail-backend) 'exif))))
 	    (wanted nil))
 	(cl-flet ((check ()
 		    (when-let ((file (image-triage--file-name)))
