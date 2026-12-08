@@ -918,12 +918,20 @@ Otherwise, create a new buffer."
 			   (thumbnail
 			    (image-triage--insert-thumbnail thumbnail)
 			    (forward-char -1))
-			   ((and batch (< (length wanted) image-triage-thumbnail-batch-size))
+			   ((and batch
+				 ;; Do the first few unbatched, because it's
+				 ;; sad to look at a screen where nothing
+				 ;; happens.
+				 (> lines 5)
+				 (< (length wanted)
+				    image-triage-thumbnail-batch-size))
 			    (unless (member file wanted)
 			      (push file wanted))
-			    (when (= (length wanted) image-triage-thumbnail-batch-size)
+			    (when (= (length wanted)
+				     image-triage-thumbnail-batch-size)
 			      (setq done t)))
-			   (batch (setq done t))
+			   ((and batch (> lines 5))
+			    (setq done t))
 			   (t
 			    ;; If something else has fired off a new thumbnail
 			    ;; fetcher, then we stop.
