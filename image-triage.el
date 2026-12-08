@@ -522,9 +522,10 @@ If none are marked, delete the file under point."
     
 (defun image-triage-marked-files ()
   "Return the list of marked files, or if none, the file under point."
-  (or image-triage--marked-files
-      (when-let ((file (image-triage--file-name)))
-	(list file))))
+  (reverse
+   (or image-triage--marked-files
+       (when-let ((file (image-triage--file-name)))
+	 (list file)))))
 
 (defun image-triage-list-unmark (&optional silent)
   "Unset the mark on the image under point."
